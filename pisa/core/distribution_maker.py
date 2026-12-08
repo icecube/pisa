@@ -479,13 +479,14 @@ class DistributionMaker(object):
                 if name in free_names:
                     param = pipeline_params[name]
                     # Skip a param this method set to the same rescaled value
-                    # last time, if nothing replaced its value since (the
-                    # value object is the one stored then). Minimizers mostly
+                    # last time, if its value is still the one that was
+                    # stored then (equal, so setting it again would not
+                    # change it). Minimizers mostly
                     # change one param per call, and setting a value costs
                     # ~0.4 ms (unit conversions).
                     cached = self._rescaled_cache.get((ipipe, name))
                     if (cached is not None and cached[0] == rvalue
-                            and cached[1] is param._value): # pylint: disable=protected-access
+                            and cached[1] == param._value): # pylint: disable=protected-access
                         continue
                     param._rescaled_value = rvalue # pylint: disable=protected-access
                     self._rescaled_cache[(ipipe, name)] = (rvalue, param._value) # pylint: disable=protected-access
