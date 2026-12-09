@@ -32,24 +32,52 @@ parameter of a pipeline with a stage not listed here, such as
 hypersurfaces) get central differences of the full loss, so the gradient is
 always complete; only its cost depends on how many parameters are analytic.
 
-The metric enters only through dL/dm_b (`loss_bin_derivative`). Only `llh`
-is implemented; metrics that depend on the bins through m_b and sum w^2
-(e.g. `mod_chi2`, `mcllh_eff`) can be added there, with an extra
-per-event term 2 w_i dL/ds_b.
+Metrics
+-------
+The metric enters through dL/dm_b and, for the metrics that include the MC
+statistical uncertainty of each bin, dL/ds_b with s_b = sigma_b^2 =
+sum_{i in b} w_i^2 (`loss_bin_derivative`). Then
+
+    dL/dp = sum_i (dL/dm_b + 2 w_i dL/ds_b) dw_i/dp,
+
+so the same pass over the events serves every metric. Supported:
+
+    llh, poisson_llh, chi2              m_b only
+    mod_chi2, correct_chi2,             m_b and s_b (`ERROR_METRICS`)
+    mcllh_mean, mcllh_eff
+
+Not supported, with the reason (`UNSUPPORTED_METRICS`):
+
+    conv_llh                 numerical convolution of the Poisson pdf with a
+                             Gaussian, on a grid that moves with sigma_b: no
+                             closed-form derivative
+    barlow_llh               each bin solves its own minimisation over the
+                             MC nuisance parameters; the derivative needs
+                             that solution, not implemented
+    generalized_poisson_llh  needs the distribution of the event weights in
+                             each bin, not only m_b and s_b
+    weighted_chi2            needs external bin uncertainties that the fit
+                             does not pass to the metric
+    signed_sqrt_mod_chi2     per-bin signed pulls; their sum is not a loss
+                             to minimize
+
+For the MC-uncertainty metrics, `weight_scale` of a pipeline whose KDE
+stage bootstraps its errors gets central differences (the bootstrap errors
+are not handled analytically yet; can be added in a separate PR).
 
 Every call checks that the event weights rebuild the binned weights of the
 hist stage, as a guard against stages this module does not know about.
 """
 
 import numpy as np
+from scipy.special import digamma
 
 from pisa import FTYPE
 from pisa.core.map import MapSet
 from pisa.utils.log import logging
 from pisa.utils.stats import SMALL_POS, METRICS_TO_MAXIMIZE, LLH_METRICS
 
-__all__ = ['AnalyticGradient', 'loss_bin_derivative', 'loss_value',
-           'test_AnalyticGradient']
+__all__ = ['AnalyticGradient', 'loss_bin_derivative', 'test_AnalyticGradient']
 
 __author__ = 'J.P. Yanez'
 
@@ -68,8 +96,24 @@ __license__ = '''Copyright (c) 2014-2026, The IceCube Collaboration
  limitations under the License.'''
 
 
-SUPPORTED_METRICS = ['llh']
-"""Metrics for which dL/dm_b is implemented"""
+SUPPORTED_METRICS = ['llh', 'poisson_llh', 'chi2', 'mod_chi2', 'correct_chi2',
+                     'mcllh_mean', 'mcllh_eff']
+"""Metrics for which dL/dm_b (and dL/ds_b) is implemented"""
+
+ERROR_METRICS = ['mod_chi2', 'correct_chi2', 'mcllh_mean', 'mcllh_eff']
+"""Supported metrics that also use the MC uncertainty s_b = sigma_b^2 of each bin"""
+
+UNSUPPORTED_METRICS = {
+    'conv_llh': 'numerical convolution of the Poisson pdf with a Gaussian, on a grid'
+                ' that moves with sigma_b: no closed-form derivative',
+    'barlow_llh': 'each bin solves its own minimisation over the MC nuisance parameters;'
+                  ' the derivative needs that solution, not implemented',
+    'generalized_poisson_llh': 'needs the distribution of the event weights in each bin,'
+                               ' not only m_b and s_b',
+    'weighted_chi2': 'needs external bin uncertainties that the fit does not pass to the metric',
+    'signed_sqrt_mod_chi2': 'per-bin signed pulls; their sum is not a loss to minimize',
+}
+"""PISA metrics without an analytic gradient, and why"""
 
 EVENT_WEIGHT_STAGES = ['honda_ip', 'mceq_barr', 'prob3', 'genie_sys', 'dis_sys', 'aeff']
 """Stages (class names) between the data loader and the hist stage whose
@@ -82,10 +126,29 @@ AEFF_NORMALISATIONS = ['aeff_scale', 'nutau_cc_norm', 'nutau_norm', 'nu_nc_norm'
 """Normalisation params of the aeff.aeff stage"""
 
 
-def loss_bin_derivative(metric, observed, expected):
+def check_metric(metric):
     """
-    Derivative of the minimized loss with respect to the expected count of
-    each bin.
+    Raise a ValueError, with the reason, if `metric` has no analytic gradient.
+
+    Parameters
+    ----------
+    metric : str
+        PISA metric name.
+    """
+    if metric in SUPPORTED_METRICS:
+        return
+    if metric in UNSUPPORTED_METRICS:
+        reason = UNSUPPORTED_METRICS[metric]
+    else:
+        reason = 'unknown metric'
+    raise ValueError(f"AnalyticGradient: metric '{metric}' not supported ({reason});"
+                     f" supported: {SUPPORTED_METRICS}")
+
+
+def loss_bin_derivative(metric, observed, expected, variance):
+    """
+    Derivatives of the minimized loss with respect to the expected count and
+    to the MC variance of each bin.
 
     Parameters
     ----------
@@ -94,53 +157,78 @@ def loss_bin_derivative(metric, observed, expected):
     observed : np.ndarray
         Data counts, flat over the analysis bins.
     expected : np.ndarray
-        Expected counts, same shape.
+        Expected counts m_b, same shape.
+    variance : np.ndarray
+        MC variance s_b = sigma_b^2 of the expected counts (sum of w^2),
+        same shape. Only used by `ERROR_METRICS`.
 
     Returns
     -------
-    np.ndarray
-        dL/dm_b, same shape, with L the loss the minimizer sees (-llh).
-        Zero for bins with a nan count (masked by PISA) and where the
-        expected count is clipped at SMALL_POS.
+    tuple of np.ndarray
+        (dL/dm_b, dL/ds_b), same shape, with L the loss the minimizer sees
+        (-llh for the likelihoods, chi2 for the chi2 metrics). Zero for bins
+        PISA masks (nan count or variance) and where the expected count is
+        clipped at SMALL_POS. dL/ds_b is zero for the metrics without the
+        MC uncertainty.
     """
-    if metric not in SUPPORTED_METRICS:
-        raise ValueError(f"AnalyticGradient: metric '{metric}' not implemented;"
-                         f" supported: {SUPPORTED_METRICS}")
-    # llh_b = d ln m - m - (d ln d - d)  ->  d(-llh_b)/dm = 1 - d/m
+    check_metric(metric)
     dloss_dm = np.zeros(expected.size)
+    dloss_ds = np.zeros(expected.size)
     ok = np.isfinite(observed) & np.isfinite(expected)
+    if metric in ERROR_METRICS:
+        ok &= np.isfinite(variance)
     ok[ok] = expected[ok] > SMALL_POS
-    dloss_dm[ok] = 1. - observed[ok] / expected[ok]
-    return dloss_dm
+    data = observed[ok]
+    model = expected[ok]
 
+    if metric in ['llh', 'poisson_llh']:
+        # llh_b = d ln m - m + (terms of d only)  ->  d(-llh_b)/dm = 1 - d/m
+        dloss_dm[ok] = 1. - data / model
 
-def loss_value(metric, observed, expected):
-    """
-    Data part of the minimized loss, as PISA computes it (-llh).
+    elif metric == 'chi2':
+        # chi2_b = (d - m)^2 / m  ->  1 - d^2 / m^2
+        dloss_dm[ok] = 1. - (data / model)**2
 
-    Parameters
-    ----------
-    metric : str
-        One of `SUPPORTED_METRICS`.
-    observed, expected : np.ndarray
-        Flat over the analysis bins.
+    elif metric in ['mod_chi2', 'correct_chi2']:
+        # mod_chi2_b = (d - m)^2 / V, with V = s + m
+        total_variance = variance[ok] + model
+        pull = (data - model) / total_variance
+        dloss_dm[ok] = -2. * pull - pull**2
+        dloss_ds[ok] = -pull**2
+        if metric == 'correct_chi2':
+            # correct_chi2_b = mod_chi2_b + ln V
+            dloss_dm[ok] += 1. / total_variance
+            dloss_ds[ok] += 1. / total_variance
 
-    Returns
-    -------
-    float
-    """
-    if metric not in SUPPORTED_METRICS:
-        raise ValueError(f"AnalyticGradient: metric '{metric}' not implemented;"
-                         f" supported: {SUPPORTED_METRICS}")
-    # Bins with a nan count are masked by PISA
-    valid = np.isfinite(observed) & np.isfinite(expected)
-    observed = observed[valid]
-    expected = np.clip(expected[valid], SMALL_POS, np.inf)
-    llh_bins = observed * np.log(expected) - expected
-    # Stirling term, data only; 0 ln 0 = 0
-    positive = observed > 0
-    llh_bins[positive] -= observed[positive] * np.log(observed[positive]) - observed[positive]
-    return -np.sum(llh_bins)
+    elif metric in ['mcllh_mean', 'mcllh_eff']:
+        # Poisson-gamma likelihood (likelihood_functions.poisson_gamma), with
+        # alpha = m^2/s + a, beta = m/s + b, b = 0; a = 1 (LEff) or 0 (LMean):
+        # llh_b = alpha ln beta + lnG(d + alpha) - lnG(d + 1)
+        #         - (d + alpha) ln(1 + beta) - lnG(alpha)
+        # In bins with s = 0 it is the Poisson llh
+        a_hyper = 1. if metric == 'mcllh_eff' else 0.
+        mc_variance = variance[ok]
+        poisson = mc_variance == 0.
+        bin_dloss_dm = np.zeros(model.size)
+        bin_dloss_ds = np.zeros(model.size)
+        bin_dloss_dm[poisson] = 1. - data[poisson] / model[poisson]
+
+        regular = ~poisson
+        k = data[regular]
+        m = model[regular]
+        s = mc_variance[regular]
+        alpha = m**2 / s + a_hyper
+        beta = m / s
+        dllh_dalpha = np.log(beta) - np.log1p(beta) + digamma(k + alpha) - digamma(alpha)
+        dllh_dbeta = alpha / beta - (k + alpha) / (1. + beta)
+        # Chain rule: d alpha/dm = 2m/s, d beta/dm = 1/s,
+        # d alpha/ds = -m^2/s^2, d beta/ds = -m/s^2
+        bin_dloss_dm[regular] = -(dllh_dalpha * 2. * m / s + dllh_dbeta / s)
+        bin_dloss_ds[regular] = dllh_dalpha * m**2 / s**2 + dllh_dbeta * m / s**2
+        dloss_dm[ok] = bin_dloss_dm
+        dloss_ds[ok] = bin_dloss_ds
+
+    return dloss_dm, dloss_ds
 
 
 def _flat_sum(mapset):
@@ -148,6 +236,19 @@ def _flat_sum(mapset):
     total = None
     for one_map in mapset:
         values = np.asarray(one_map.nominal_values, dtype=np.float64).ravel()
+        if total is None:
+            total = values.copy()
+        else:
+            total += values
+    return total
+
+
+def _flat_variance(mapset):
+    """Sum of the squared uncertainties of all maps of a MapSet, flattened
+    (uncertainties of independent maps add in quadrature)."""
+    total = None
+    for one_map in mapset:
+        values = np.square(np.asarray(one_map.std_devs, dtype=np.float64)).ravel()
         if total is None:
             total = values.copy()
         else:
@@ -242,6 +343,9 @@ class AnalyticGradient():
             for one_name in after:
                 if one_name not in LINEAR_OUTPUT_STAGES:
                     linear_after = False
+            # A KDE that stashes its histograms ignores later weight changes
+            if 'kde' in stages and stages['kde'].stash_hists:
+                linear_after = False
             if linear_after:
                 info['kind'] = 'weight'
         return info
@@ -285,7 +389,7 @@ class AnalyticGradient():
             param_gradients[f'barr_{letter}_antiK'] = one_list
         return param_gradients
 
-    def pipeline_analytic_params(self, info):
+    def pipeline_analytic_params(self, info, metric='llh'):
         """
         Names of the params a pipeline lets us differentiate analytically.
 
@@ -293,6 +397,8 @@ class AnalyticGradient():
         ----------
         info : dict
             From `classify_pipeline`.
+        metric : str
+            The fit metric.
 
         Returns
         -------
@@ -319,10 +425,13 @@ class AnalyticGradient():
                 for one_name in AEFF_NORMALISATIONS:
                     names.append(one_name)
         elif info['kind'] == 'weight':
-            names.append('weight_scale')
+            # Bootstrapped KDE errors are not handled analytically (yet)
+            bootstrap_errors = 'kde' in stages and stages['kde'].bootstrap
+            if not (bootstrap_errors and metric in ERROR_METRICS):
+                names.append('weight_scale')
         return names
 
-    def analytic_plan(self, hypo_maker):
+    def analytic_plan(self, hypo_maker, metric='llh'):
         """
         Decide which free params get an analytic derivative: those that every
         pipeline using them can differentiate.
@@ -330,6 +439,8 @@ class AnalyticGradient():
         Parameters
         ----------
         hypo_maker : pisa.core.distribution_maker.DistributionMaker
+        metric : str
+            The fit metric.
 
         Returns
         -------
@@ -346,7 +457,7 @@ class AnalyticGradient():
             info = self.classify_pipeline(pipeline)
             info['pipeline'] = pipeline
             pipeline_params = pipeline.params.names
-            pipeline_analytic = self.pipeline_analytic_params(info)
+            pipeline_analytic = self.pipeline_analytic_params(info, metric)
             for one_name in free_names:
                 if one_name not in pipeline_params:
                     continue
@@ -533,17 +644,25 @@ class AnalyticGradient():
                 log_derivatives[one_param] = log_tot + log_diff
         return log_derivatives
 
-    def events_pipeline_derivatives(self, info, dloss_dm):
+    def events_pipeline_derivatives(self, info, dloss_dm, dloss_ds, with_errors):
         """
         Analytic dL/dp (data term, physical units) of an 'events' pipeline,
         summed over the events of all its containers.
+
+        The hist stage gives m_b = sum u_i w_i and, with error_method sumw2,
+        s_b = sum (u_i w_i)^2 (u_i = 1 unless `apply_unc_weights`), so
+
+            dL/dw_i = u_i dL/dm_b + 2 u_i^2 w_i dL/ds_b.
 
         Parameters
         ----------
         info : dict
             From `analytic_plan`, at the current params with outputs computed.
-        dloss_dm : np.ndarray
-            dL/dm_b, flat over the bins.
+        dloss_dm, dloss_ds : np.ndarray
+            dL/dm_b and dL/ds_b, flat over the bins.
+        with_errors : bool
+            The pipeline output carries uncertainties and the metric uses
+            them (adds the dL/ds_b term).
 
         Returns
         -------
@@ -552,7 +671,11 @@ class AnalyticGradient():
         """
         pipeline = info['pipeline']
         stages = info['stages']
-        binning = stages['hist'].apply_mode
+        hist_stage = stages['hist']
+        binning = hist_stage.apply_mode
+        if with_errors and hist_stage.error_method != 'sumw2':
+            raise ValueError(f"AnalyticGradient: {pipeline.name} has uncertainties but its hist"
+                             f" stage has error_method {hist_stage.error_method}, not sumw2")
 
         # Sort the params by the kind of derivative
         flux_names = []
@@ -587,21 +710,36 @@ class AnalyticGradient():
             # Guard: the event weights must rebuild the hist stage output
             container.representation = binning
             binned_weight = np.asarray(container['weights'], dtype=np.float64).ravel()
+            if with_errors:
+                binned_variance = np.square(np.asarray(container['errors'],
+                                                       dtype=np.float64)).ravel()
             container.representation = 'events'
             event_weight = np.asarray(container['weights'], dtype=np.float64)
-            rebuilt = np.bincount(idx[in_bins], weights=event_weight[in_bins],
-                                  minlength=binning.size)
-            scale = max(np.max(np.abs(binned_weight)), 1e-300)
-            max_diff = np.max(np.abs(rebuilt - binned_weight)) / scale
-            if max_diff > self.rebuild_tol:
-                raise ValueError(f"AnalyticGradient: events do not rebuild the binned weights"
-                                 f" of {pipeline.name}/{container.name}"
-                                 f" (max rel diff {max_diff:.2e})")
+            unc_weight = np.ones(container.size)
+            if hist_stage.apply_unc_weights:
+                unc_weight = np.asarray(container['unc_weights'], dtype=np.float64)
+            hist_weight = unc_weight * event_weight
+            checks = [('weights', hist_weight, binned_weight)]
+            if with_errors:
+                checks.append(('variances', hist_weight**2, binned_variance))
+            for check_name, event_values, binned_values in checks:
+                rebuilt = np.bincount(idx[in_bins], weights=event_values[in_bins],
+                                      minlength=binning.size)
+                scale = max(np.max(np.abs(binned_values)), 1e-300)
+                max_diff = np.max(np.abs(rebuilt - binned_values)) / scale
+                if max_diff > self.rebuild_tol:
+                    raise ValueError(f"AnalyticGradient: events do not rebuild the binned"
+                                     f" {check_name} of {pipeline.name}/{container.name}"
+                                     f" (max rel diff {max_diff:.2e})")
 
-            # dL/dm of the bin of each event, and dL/dm * w (0 outside the
-            # binning, where weights may be nan)
+            # dL/dw of each event, and dL/dw * w (0 outside the binning,
+            # where weights may be nan)
             event_dloss = np.zeros(container.size)
-            event_dloss[in_bins] = dloss_dm[idx[in_bins]]
+            event_bin = idx[in_bins]
+            event_dloss[in_bins] = unc_weight[in_bins] * dloss_dm[event_bin]
+            if with_errors:
+                event_dloss[in_bins] += (2. * unc_weight[in_bins]**2 * event_weight[in_bins]
+                                         * dloss_ds[event_bin])
             weighted_dloss = np.zeros(container.size)
             weighted_dloss[in_bins] = event_dloss[in_bins] * event_weight[in_bins]
 
@@ -672,19 +810,28 @@ class AnalyticGradient():
         penalty_down = penalty_function(one_param.value - step)
         return sign * (penalty_up - penalty_down) / (2. * self.prior_step)
 
-    def loss(self, hypo_maker, observed, metric):
+    @staticmethod
+    def loss(hypo_maker, data_dist, metric):
         """
-        Minimized loss at the hypo_maker's current params: metric plus
-        priors, with PISA's sign (llh is maximized, so L = -(llh + priors)).
+        Minimized loss at the hypo_maker's current params, computed as
+        `Analysis` does: metric plus priors, with PISA's sign (likelihoods
+        are maximized, so L = -(llh + priors)).
+
+        Parameters
+        ----------
+        hypo_maker : pisa.core.distribution_maker.DistributionMaker
+        data_dist : pisa.core.map.MapSet
+        metric : str
 
         Returns
         -------
         float
         """
-        expected = _flat_sum(hypo_maker.get_outputs(return_sum=True))
+        hypo_dist = hypo_maker.get_outputs(return_sum=True)
+        metric_value = data_dist.metric_total(expected_values=hypo_dist, metric=metric)
+        metric_value += hypo_maker.params.priors_penalty(metric=metric)
         sign = -1. if metric in METRICS_TO_MAXIMIZE else +1.
-        return (loss_value(metric, observed, expected)
-                + sign * hypo_maker.params.priors_penalty(metric=metric))
+        return sign * metric_value
 
     def __call__(self, x, hypo_maker, data_dist, metric):
         """
@@ -697,7 +844,8 @@ class AnalyticGradient():
         hypo_maker : pisa.core.distribution_maker.DistributionMaker
         data_dist : pisa.core.map.MapSet
         metric : str or list of str
-            A single metric of `SUPPORTED_METRICS`.
+            A single metric of `SUPPORTED_METRICS`. The others raise a
+            ValueError with the reason (`UNSUPPORTED_METRICS`).
 
         Returns
         -------
@@ -706,14 +854,16 @@ class AnalyticGradient():
         """
         if isinstance(metric, str):
             metric = [metric]
-        if len(metric) != 1 or metric[0] not in SUPPORTED_METRICS:
-            raise ValueError(f"AnalyticGradient supports a single metric of {SUPPORTED_METRICS},"
-                             f" got {metric}")
+        if len(metric) != 1:
+            raise ValueError(f"AnalyticGradient supports a single metric, got {metric}")
         metric = metric[0]
+        check_metric(metric)
         if hypo_maker.__class__.__name__ != 'DistributionMaker':
             raise ValueError('AnalyticGradient supports a DistributionMaker only')
-        if not isinstance(data_dist, MapSet):
-            raise ValueError('AnalyticGradient supports a single MapSet of data')
+        # All output maps are summed into one histogram (return_sum=True), so
+        # the data must be a single map
+        if not isinstance(data_dist, MapSet) or len(data_dist) != 1:
+            raise ValueError('AnalyticGradient supports a single MapSet with one data map')
         self.n_calls += 1
         x = np.asarray(x, dtype=np.float64)
         free_params = hypo_maker.params.free
@@ -721,16 +871,21 @@ class AnalyticGradient():
         grad = np.zeros(x.size)
         observed = _flat_sum(data_dist)
 
-        # Model at x, per pipeline
+        # Model at x, per pipeline: expected counts and MC variances, summed
+        # over the output maps as `get_outputs(return_sum=True)` does (the
+        # maps are independent, so their variances add)
         hypo_maker._set_rescaled_free_params(x)  # pylint: disable=protected-access
         pipeline_expected = []
+        pipeline_variance = []
         for one_output in hypo_maker.get_outputs(return_sum=False):
             pipeline_expected.append(_flat_sum(one_output))
+            pipeline_variance.append(_flat_variance(one_output))
         expected = np.sum(pipeline_expected, axis=0)
-        dloss_dm = loss_bin_derivative(metric, observed, expected)
+        variance = np.sum(pipeline_variance, axis=0)
+        dloss_dm, dloss_ds = loss_bin_derivative(metric, observed, expected, variance)
 
         # Analytic data term (physical units), summed over the pipelines
-        infos, analytic = self.analytic_plan(hypo_maker)
+        infos, analytic = self.analytic_plan(hypo_maker, metric)
         if not self._reported:
             logging.info('AnalyticGradient: analytic params %s; central differences for %s',
                          sorted(analytic), [n for n in names if n not in analytic])
@@ -738,20 +893,26 @@ class AnalyticGradient():
         derivatives = {}
         for one_name in analytic:
             derivatives[one_name] = 0.
-        for info, one_expected in zip(infos, pipeline_expected):
+        for info, one_expected, one_variance in zip(infos, pipeline_expected,
+                                                    pipeline_variance):
             if len(info['analytic']) == 0:
                 continue
+            with_errors = metric in ERROR_METRICS and np.nansum(one_variance) > 0.
             if info['kind'] == 'events':
-                pipeline_derivatives = self.events_pipeline_derivatives(info, dloss_dm)
+                pipeline_derivatives = self.events_pipeline_derivatives(info, dloss_dm, dloss_ds,
+                                                                        with_errors)
                 for one_name, one_value in pipeline_derivatives.items():
                     derivatives[one_name] += one_value
             elif info['kind'] == 'weight':
-                # The pipeline output is proportional to weight_scale;
-                # dloss_dm is 0 in masked bins, where the output may be nan
+                # The pipeline output is proportional to weight_scale and its
+                # variance (sumw2) to weight_scale^2; the bin derivatives are
+                # 0 in masked bins, where the output may be nan
                 weight_scale = info['stages']['weight'].params.weight_scale.value.m_as('dimensionless')
-                valid = dloss_dm != 0.
-                derivatives['weight_scale'] += (np.sum(dloss_dm[valid] * one_expected[valid])
-                                                / weight_scale)
+                one_term = dloss_dm * one_expected
+                if with_errors:
+                    one_term = one_term + 2. * dloss_ds * one_variance
+                valid = np.isfinite(one_term)
+                derivatives['weight_scale'] += np.sum(one_term[valid]) / weight_scale
 
         # Analytic params: chain rule to rescaled units, plus the prior
         for i, one_name in enumerate(names):
@@ -772,9 +933,9 @@ class AnalyticGradient():
             up[i] = min(x[i] + self.step, 1.)
             down[i] = max(x[i] - self.step, 0.)
             hypo_maker._set_rescaled_free_params(up)  # pylint: disable=protected-access
-            value_up = self.loss(hypo_maker, observed, metric)
+            value_up = self.loss(hypo_maker, data_dist, metric)
             hypo_maker._set_rescaled_free_params(down)  # pylint: disable=protected-access
-            value_down = self.loss(hypo_maker, observed, metric)
+            value_down = self.loss(hypo_maker, data_dist, metric)
             grad[i] = (value_up - value_down) / (up[i] - down[i])
 
         hypo_maker._set_rescaled_free_params(x)  # pylint: disable=protected-access
@@ -783,9 +944,13 @@ class AnalyticGradient():
 
 def test_AnalyticGradient():
     """
-    Compare AnalyticGradient with central differences of the loss for the
+    Compare AnalyticGradient with central differences of PISA's loss for the
     example pipeline with the MCEq Barr flux stage (flux, oscillation and
-    normalisation params free), at a point away from the Asimov truth.
+    normalisation params free), at a point away from the Asimov truth, for
+    every supported metric (the example hist stage gives sumw2 errors, so
+    the MC-uncertainty metrics are tested with them). Then fit with MIGRAD
+    with and without the gradient (llh and mod_chi2), and check that the
+    unsupported metrics are refused.
     """
     from collections import OrderedDict
     from pisa import ureg
@@ -835,57 +1000,75 @@ def test_AnalyticGradient():
     x = np.clip(x_truth + shift, 0.05, 0.95)
 
     gradient = AnalyticGradient()
-    analytic = gradient(x, hypo_maker, data_dist, ['llh'])
-    assert np.all(np.isfinite(analytic)), analytic
     _, analytic_names = gradient.analytic_plan(hypo_maker)
     assert {'delta_index', 'barr_g_Pi', 'barr_w_K', 'aeff_scale'} <= analytic_names
+    assert np.sum(_flat_variance(data_dist)) > 0., 'example pipeline should have sumw2 errors'
 
-    # Central differences of the full loss
-    observed = _flat_sum(data_dist)
+    # Central differences of PISA's loss, for every supported metric
     single_precision = FTYPE != np.float64
     step = 1e-3 if single_precision else 1e-5
     rel_tol = 2e-2 if single_precision else 1e-4
-    for i, one_name in enumerate(hypo_maker.params.free.names):
-        up = x.copy()
-        down = x.copy()
-        up[i] += step
-        down[i] -= step
-        hypo_maker._set_rescaled_free_params(up)  # pylint: disable=protected-access
-        value_up = gradient.loss(hypo_maker, observed, 'llh')
-        hypo_maker._set_rescaled_free_params(down)  # pylint: disable=protected-access
-        value_down = gradient.loss(hypo_maker, observed, 'llh')
-        numerical = (value_up - value_down) / (2. * step)
-        rel_diff = abs(analytic[i] - numerical) / max(abs(numerical), 1e-6)
-        logging.info('%-12s analytic %+.6e  numerical %+.6e  rel diff %.1e',
-                     one_name, analytic[i], numerical, rel_diff)
-        assert rel_diff < rel_tol, f'{one_name}: {analytic[i]} vs {numerical}'
+    for metric in SUPPORTED_METRICS:
+        logging.info('metric %s', metric)
+        analytic = gradient(x, hypo_maker, data_dist, [metric])
+        assert np.all(np.isfinite(analytic)), analytic
+        # In single precision, differences of the loss resolve each component
+        # only to a small fraction of the largest one
+        gradient_floor = 1e-6
+        if single_precision:
+            gradient_floor = 1e-2 * np.max(np.abs(analytic))
+        for i, one_name in enumerate(hypo_maker.params.free.names):
+            up = x.copy()
+            down = x.copy()
+            up[i] += step
+            down[i] -= step
+            hypo_maker._set_rescaled_free_params(up)  # pylint: disable=protected-access
+            value_up = gradient.loss(hypo_maker, data_dist, metric)
+            hypo_maker._set_rescaled_free_params(down)  # pylint: disable=protected-access
+            value_down = gradient.loss(hypo_maker, data_dist, metric)
+            numerical = (value_up - value_down) / (2. * step)
+            rel_diff = abs(analytic[i] - numerical) / max(abs(numerical), gradient_floor)
+            logging.info('  %-12s analytic %+.6e  numerical %+.6e  rel diff %.1e',
+                         one_name, analytic[i], numerical, rel_diff)
+            assert rel_diff < rel_tol, f'{metric} {one_name}: {analytic[i]} vs {numerical}'
+
+    # Unsupported metrics are refused, with the reason
+    for metric in UNSUPPORTED_METRICS:
+        try:
+            gradient(x, hypo_maker, data_dist, [metric])
+        except ValueError as error:
+            assert UNSUPPORTED_METRICS[metric] in str(error)
+        else:
+            raise AssertionError(f'{metric} should be refused')
 
     # MIGRAD through Analysis, with and without the analytic gradient, from
     # the nominal point to Asimov data made at a shifted truth: same minimum
     from pisa.analysis.analysis import Analysis
     hypo_maker._set_rescaled_free_params(np.clip(x_truth - 0.5 * shift, 0.05, 0.95))  # pylint: disable=protected-access
     fit_data_dist = hypo_maker.get_outputs(return_sum=True)
-    fit_results = {}
-    for gradient_option in [None, 'analytic']:
-        hypo_maker.params.reset_free()
-        method_kwargs = {'tol': 1e-3}
-        if gradient_option is not None:
-            method_kwargs['gradient'] = gradient_option
-        fit_results[gradient_option] = Analysis().fit_recursively(
-            data_dist=fit_data_dist, hypo_maker=hypo_maker, metric='llh',
-            external_priors_penalty=None, method='iminuit',
-            method_kwargs=method_kwargs, local_fit_kwargs=None,
-        )
-    for gradient_option, one_result in fit_results.items():
-        logging.info('gradient %s: llh %.3e after %d template evaluations', gradient_option,
-                     one_result.metric_val, one_result.num_distributions_generated)
     metric_tol = 1e-2 if single_precision else 1e-4
-    assert abs(fit_results['analytic'].metric_val - fit_results[None].metric_val) < metric_tol
-    for one_name in hypo_maker.params.free.names:
-        value_numerical = fit_results[None].params[one_name].value
-        value_analytic = fit_results['analytic'].params[one_name].value
-        width = hypo_maker.params[one_name].range[1] - hypo_maker.params[one_name].range[0]
-        assert abs((value_analytic - value_numerical) / width) < 1e-2, one_name
+    for metric in ['llh', 'mod_chi2']:
+        fit_results = {}
+        for gradient_option in [None, 'analytic']:
+            hypo_maker.params.reset_free()
+            method_kwargs = {'tol': 1e-3}
+            if gradient_option is not None:
+                method_kwargs['gradient'] = gradient_option
+            fit_results[gradient_option] = Analysis().fit_recursively(
+                data_dist=fit_data_dist, hypo_maker=hypo_maker, metric=metric,
+                external_priors_penalty=None, method='iminuit',
+                method_kwargs=method_kwargs, local_fit_kwargs=None,
+            )
+        for gradient_option, one_result in fit_results.items():
+            logging.info('%s, gradient %s: %.3e after %d template evaluations', metric,
+                         gradient_option, one_result.metric_val,
+                         one_result.num_distributions_generated)
+        assert abs(fit_results['analytic'].metric_val - fit_results[None].metric_val) < metric_tol
+        for one_name in hypo_maker.params.free.names:
+            value_numerical = fit_results[None].params[one_name].value
+            value_analytic = fit_results['analytic'].params[one_name].value
+            width = hypo_maker.params[one_name].range[1] - hypo_maker.params[one_name].range[0]
+            assert abs((value_analytic - value_numerical) / width) < 1e-2, (metric, one_name)
     logging.info('<< PASS : test_AnalyticGradient >>')
 
 

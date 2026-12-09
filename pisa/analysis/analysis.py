@@ -614,7 +614,9 @@ class Analysis():
     params that only scale event weights, e.g. flux, cross-section and
     normalisation params; central differences for the others) instead of its
     own numerical gradient. This saves most of the template evaluations together
-    with ``"strategy": 0``. A callable ``(x, hypo_maker, data_dist, metric)``
+    with ``"strategy": 0``. Supported metrics: ``llh``, ``poisson_llh``,
+    ``chi2``, ``mod_chi2``, ``correct_chi2``, ``mcllh_mean``, ``mcllh_eff``
+    (see the module for why the others are not). A callable ``(x, hypo_maker, data_dist, metric)``
     returning the gradient with respect to the rescaled free params is also
     accepted.
 
