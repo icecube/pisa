@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796801991633,
+  "lastUpdate": 1796802031889,
   "repoUrl": "https://github.com/icecube/pisa",
   "entries": {
     "Benchmark": [
@@ -1755,6 +1755,51 @@ window.BENCHMARK_DATA = {
             "range": "0.005735158920288086",
             "unit": "s",
             "extra": "target=parallel, nthreads=4"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "yaezgarz@ualberta.ca",
+            "name": "Juan Pablo Yañez Garza",
+            "username": "jpyanez"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "d1a361b1a1e07a74cb92ed0e1caa75e4df7f3d55",
+          "message": "Param.prior_penalty: lazy arguments for the trace messages (#982)\n\nThe llh branch built its two trace messages with eager %-formatting, so\nstr(self.prior) (pint unit formatting) ran at every call even with trace\nlogging off. Passing the values as logging arguments defers that to when\nthe message is emitted. ParamSet.priors_penalty with 16 params, llh:\n2.59 ms -> 0.19 ms per call (chi2 path: 0.17 ms, unchanged).\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-09T08:36:04+01:00",
+          "tree_id": "3d2b8fd3d9f7f865da874ab028312aba3c9b0a46",
+          "url": "https://github.com/icecube/pisa/commit/d1a361b1a1e07a74cb92ed0e1caa75e4df7f3d55"
+        },
+        "date": 1796802030159,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "IceCube_3y_neutrinos_daemon (cpu, nthreads=1)",
+            "value": 1.5034894310698217,
+            "range": "0.21471810340881348",
+            "unit": "s",
+            "extra": "target=cpu, nthreads=1"
+          },
+          {
+            "name": "IceCube_3y_neutrinos (cpu, nthreads=1)",
+            "value": 1.0392748628343855,
+            "range": "0.1700441837310791",
+            "unit": "s",
+            "extra": "target=cpu, nthreads=1"
+          },
+          {
+            "name": "IceCube_3y_muons (cpu, nthreads=1)",
+            "value": 0.0005844174599160954,
+            "range": "0.006056785583496094",
+            "unit": "s",
+            "extra": "target=cpu, nthreads=1"
           }
         ]
       }
