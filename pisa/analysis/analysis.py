@@ -24,6 +24,7 @@ import nlopt
 from pkg_resources import parse_version
 
 from pisa import ureg
+from pisa.analysis.analytic_gradient import AnalyticGradient
 from pisa.analysis.configure_nlopt_minimization import (
     get_nlopt_inequality_constraint_funcs
 )
@@ -606,6 +607,18 @@ class Analysis():
     Instead of `scipy`, we can also use `iminuit` and `nlopt` for local minimization or
     global searches by writing a dictionary with ``"method": "iminuit"`` or ``"method":
     "nlopt"``, respectively.
+
+    For ``"method": "iminuit"``, ``method_kwargs`` can contain ``"gradient":
+    "analytic"`` to give MIGRAD the gradient of the loss computed by
+    :class:`pisa.analysis.analytic_gradient.AnalyticGradient` (exact for the
+    params that only scale event weights, e.g. flux, cross-section and
+    normalisation params; central differences for the others) instead of its
+    own numerical gradient. This saves most of the template evaluations together
+    with ``"strategy": 0``. Supported metrics: ``llh``, ``poisson_llh``,
+    ``chi2``, ``mod_chi2``, ``correct_chi2``, ``mcllh_mean``, ``mcllh_eff``
+    (see the module for why the others are not). A callable ``(x, hypo_maker, data_dist, metric)``
+    returning the gradient with respect to the rescaled free params is also
+    accepted.
 
     **NLOPT Options**
 
@@ -2101,7 +2114,29 @@ class Analysis():
                 return np.nan
             return self._minimizer_callable(x, *args)
 
-        m = Minuit(loss_func, x0)
+        # Optional gradient of the minimized loss with respect to the rescaled
+        # free params x (Minuit's numerical gradient otherwise): "analytic"
+        # for pisa.analysis.analytic_gradient.AnalyticGradient, or any
+        # callable (x, hypo_maker, data_dist, metric) -> gradient
+        grad_func = None
+        if method_kwargs.get("gradient") is not None:
+            gradient = method_kwargs["gradient"]
+            if isinstance(gradient, str):
+                if gradient != "analytic":
+                    raise ValueError(
+                        f"Unknown gradient '{gradient}'; use 'analytic' or a callable"
+                    )
+                gradient = AnalyticGradient()
+            if external_priors_penalty is not None:
+                raise ValueError(
+                    "The 'gradient' option does not include `external_priors_penalty`"
+                )
+
+            def grad_func(x):
+                return np.asarray(gradient(x, hypo_maker, data_dist, metric),
+                                  dtype=np.float64)
+
+        m = Minuit(loss_func, x0, grad=grad_func)
         m.limits = bounds
         # only initial step size, not very important
         if "errors" in method_kwargs.keys():
