@@ -6,7 +6,7 @@
         <link rel="prefetch" href="../../../_static/pisa4_logo_transparent.png" as="image">
 
     <!-- Generated with Sphinx 9.2.0 and Furo 2025.12.19 -->
-        <title>pisa.analysis.analysis - PISA 4.3a2+2.gd1a361b1.dirty documentation</title>
+        <title>pisa.analysis.analysis - PISA 4.3a2+7.g7d721ee7.dirty documentation</title>
       <link rel="stylesheet" type="text/css" href="../../../_static/pygments.css?v=d111a655" />
     <link rel="stylesheet" type="text/css" href="../../../_static/styles/furo.css?v=7bdb33bb" />
     <link rel="stylesheet" type="text/css" href="../../../_static/mystnb.11b39860a7a0cbfd473a3ad8a317855267ff0bd372690045ca344a6b62be495e.css" />
@@ -163,7 +163,7 @@
       </label>
     </div>
     <div class="header-center">
-      <a href="../../../index.html"><div class="brand">PISA 4.3a2+2.gd1a361b1.dirty documentation</div></a>
+      <a href="../../../index.html"><div class="brand">PISA 4.3a2+7.g7d721ee7.dirty documentation</div></a>
     </div>
     <div class="header-right">
       <div class="theme-toggle-container theme-toggle-header">
@@ -187,7 +187,7 @@
     <img class="sidebar-logo" src="../../../_static/pisa4_logo_transparent.png" alt="Logo"/>
   </div>
   
-  <span class="sidebar-brand-text">PISA 4.3a2+2.gd1a361b1.dirty documentation</span>
+  <span class="sidebar-brand-text">PISA 4.3a2+7.g7d721ee7.dirty documentation</span>
   
 </a><form class="sidebar-search-container" method="get" action="../../../search.html" role="search">
   <input class="sidebar-search" placeholder="Search" name="q" aria-label="Search">
@@ -2425,6 +2425,12 @@
             <span class="n">m</span><span class="o">.</span><span class="n">precision</span> <span class="o">=</span> <span class="mi">5</span> <span class="o">*</span> <span class="n">FTYPE_PREC</span>
         <span class="k">if</span> <span class="s2">"tol"</span> <span class="ow">in</span> <span class="n">method_kwargs</span><span class="o">.</span><span class="n">keys</span><span class="p">():</span>
             <span class="n">m</span><span class="o">.</span><span class="n">tol</span> <span class="o">=</span> <span class="n">method_kwargs</span><span class="p">[</span><span class="s2">"tol"</span><span class="p">]</span>
+        <span class="c1"># Minuit strategy (default 1). Strategy 0 skips the full HESSE that</span>
+        <span class="c1"># MIGRAD runs at the end with strategy 1, which dominates the number of</span>
+        <span class="c1"># calls for fits with many free parameters; the covariance is then</span>
+        <span class="c1"># not accurate (run HESSE separately if needed).</span>
+        <span class="k">if</span> <span class="s2">"strategy"</span> <span class="ow">in</span> <span class="n">method_kwargs</span><span class="o">.</span><span class="n">keys</span><span class="p">():</span>
+            <span class="n">m</span><span class="o">.</span><span class="n">strategy</span> <span class="o">=</span> <span class="n">method_kwargs</span><span class="p">[</span><span class="s2">"strategy"</span><span class="p">]</span>
         <span class="n">simplex</span> <span class="o">=</span> <span class="kc">False</span>
         <span class="k">if</span> <span class="s2">"run_simplex"</span> <span class="ow">in</span> <span class="n">method_kwargs</span><span class="o">.</span><span class="n">keys</span><span class="p">():</span>
             <span class="n">simplex</span> <span class="o">=</span> <span class="n">method_kwargs</span><span class="p">[</span><span class="s2">"run_simplex"</span><span class="p">]</span>
@@ -3790,7 +3796,7 @@
       
     </aside>
   </div>
-</div><script src="../../../_static/documentation_options.js?v=4b48e1ca"></script>
+</div><script src="../../../_static/documentation_options.js?v=58a7221a"></script>
     <script src="../../../_static/doctools.js?v=fd6eb6e6"></script>
     <script src="../../../_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="../../../_static/scripts/furo.js?v=46bd48cc"></script>

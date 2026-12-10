@@ -6,7 +6,7 @@
         <link rel="prefetch" href="../../../_static/pisa4_logo_transparent.png" as="image">
 
     <!-- Generated with Sphinx 9.2.0 and Furo 2025.12.19 -->
-        <title>pisa.core.distribution_maker - PISA 4.3a2+2.gd1a361b1.dirty documentation</title>
+        <title>pisa.core.distribution_maker - PISA 4.3a2+7.g7d721ee7.dirty documentation</title>
       <link rel="stylesheet" type="text/css" href="../../../_static/pygments.css?v=d111a655" />
     <link rel="stylesheet" type="text/css" href="../../../_static/styles/furo.css?v=7bdb33bb" />
     <link rel="stylesheet" type="text/css" href="../../../_static/mystnb.11b39860a7a0cbfd473a3ad8a317855267ff0bd372690045ca344a6b62be495e.css" />
@@ -163,7 +163,7 @@
       </label>
     </div>
     <div class="header-center">
-      <a href="../../../index.html"><div class="brand">PISA 4.3a2+2.gd1a361b1.dirty documentation</div></a>
+      <a href="../../../index.html"><div class="brand">PISA 4.3a2+7.g7d721ee7.dirty documentation</div></a>
     </div>
     <div class="header-right">
       <div class="theme-toggle-container theme-toggle-header">
@@ -187,7 +187,7 @@
     <img class="sidebar-logo" src="../../../_static/pisa4_logo_transparent.png" alt="Logo"/>
   </div>
   
-  <span class="sidebar-brand-text">PISA 4.3a2+2.gd1a361b1.dirty documentation</span>
+  <span class="sidebar-brand-text">PISA 4.3a2+7.g7d721ee7.dirty documentation</span>
   
 </a><form class="sidebar-search-container" method="get" action="../../../search.html" role="search">
   <input class="sidebar-search" placeholder="Search" name="q" aria-label="Search">
@@ -381,6 +381,9 @@
         <span class="bp">self</span><span class="o">.</span><span class="n">_profile</span> <span class="o">=</span> <span class="n">profile</span>
 
         <span class="bp">self</span><span class="o">.</span><span class="n">_pipelines</span> <span class="o">=</span> <span class="p">[]</span>
+        <span class="c1"># (pipeline index, param name) -&gt; (rescaled value, value object) set</span>
+        <span class="c1"># by _set_rescaled_free_params, see there</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_rescaled_cache</span> <span class="o">=</span> <span class="p">{}</span>
         <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">pipelines</span><span class="p">,</span> <span class="p">(</span><span class="nb">str</span><span class="p">,</span> <span class="n">PISAConfigParser</span><span class="p">,</span> <span class="n">OrderedDict</span><span class="p">,</span>
                                   <span class="n">Pipeline</span><span class="p">)):</span>
             <span class="n">pipelines</span> <span class="o">=</span> <span class="p">[</span><span class="n">pipelines</span><span class="p">]</span>
@@ -789,11 +792,29 @@
 
 <span class="sd">        """</span>
         <span class="n">names</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">params</span><span class="o">.</span><span class="n">free</span><span class="o">.</span><span class="n">names</span>
-        <span class="k">for</span> <span class="n">pipeline</span> <span class="ow">in</span> <span class="bp">self</span><span class="p">:</span>
+        <span class="k">for</span> <span class="n">ipipe</span><span class="p">,</span> <span class="n">pipeline</span> <span class="ow">in</span> <span class="nb">enumerate</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+            <span class="c1"># `pipeline.params` collects the params of all stages anew on each</span>
+            <span class="c1"># access, so get it once: inside the loop the cost grows with the</span>
+            <span class="c1"># cube of the number of params (0.4 s per call for ~140 params)</span>
+            <span class="n">pipeline_params</span> <span class="o">=</span> <span class="n">pipeline</span><span class="o">.</span><span class="n">params</span>
+            <span class="n">free_names</span> <span class="o">=</span> <span class="nb">set</span><span class="p">(</span><span class="n">pipeline_params</span><span class="o">.</span><span class="n">free</span><span class="o">.</span><span class="n">names</span><span class="p">)</span>
+            <span class="n">all_names</span> <span class="o">=</span> <span class="nb">set</span><span class="p">(</span><span class="n">pipeline_params</span><span class="o">.</span><span class="n">names</span><span class="p">)</span>
             <span class="k">for</span> <span class="n">name</span><span class="p">,</span> <span class="n">rvalue</span> <span class="ow">in</span> <span class="nb">zip</span><span class="p">(</span><span class="n">names</span><span class="p">,</span> <span class="n">rvalues</span><span class="p">):</span>
-                <span class="k">if</span> <span class="n">name</span> <span class="ow">in</span> <span class="n">pipeline</span><span class="o">.</span><span class="n">params</span><span class="o">.</span><span class="n">free</span><span class="o">.</span><span class="n">names</span><span class="p">:</span>
-                    <span class="n">pipeline</span><span class="o">.</span><span class="n">params</span><span class="p">[</span><span class="n">name</span><span class="p">]</span><span class="o">.</span><span class="n">_rescaled_value</span> <span class="o">=</span> <span class="n">rvalue</span> <span class="c1"># pylint: disable=protected-access</span>
-                <span class="k">elif</span> <span class="n">name</span> <span class="ow">in</span> <span class="n">pipeline</span><span class="o">.</span><span class="n">params</span><span class="o">.</span><span class="n">names</span><span class="p">:</span>
+                <span class="k">if</span> <span class="n">name</span> <span class="ow">in</span> <span class="n">free_names</span><span class="p">:</span>
+                    <span class="n">param</span> <span class="o">=</span> <span class="n">pipeline_params</span><span class="p">[</span><span class="n">name</span><span class="p">]</span>
+                    <span class="c1"># Skip a param this method set to the same rescaled value</span>
+                    <span class="c1"># last time, if its value is still the one that was</span>
+                    <span class="c1"># stored then (equal, so setting it again would not</span>
+                    <span class="c1"># change it). Minimizers mostly</span>
+                    <span class="c1"># change one param per call, and setting a value costs</span>
+                    <span class="c1"># ~0.4 ms (unit conversions).</span>
+                    <span class="n">cached</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_rescaled_cache</span><span class="o">.</span><span class="n">get</span><span class="p">((</span><span class="n">ipipe</span><span class="p">,</span> <span class="n">name</span><span class="p">))</span>
+                    <span class="k">if</span> <span class="p">(</span><span class="n">cached</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="ow">and</span> <span class="n">cached</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="o">==</span> <span class="n">rvalue</span>
+                            <span class="ow">and</span> <span class="n">cached</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span> <span class="o">==</span> <span class="n">param</span><span class="o">.</span><span class="n">_value</span><span class="p">):</span> <span class="c1"># pylint: disable=protected-access</span>
+                        <span class="k">continue</span>
+                    <span class="n">param</span><span class="o">.</span><span class="n">_rescaled_value</span> <span class="o">=</span> <span class="n">rvalue</span> <span class="c1"># pylint: disable=protected-access</span>
+                    <span class="bp">self</span><span class="o">.</span><span class="n">_rescaled_cache</span><span class="p">[(</span><span class="n">ipipe</span><span class="p">,</span> <span class="n">name</span><span class="p">)]</span> <span class="o">=</span> <span class="p">(</span><span class="n">rvalue</span><span class="p">,</span> <span class="n">param</span><span class="o">.</span><span class="n">_value</span><span class="p">)</span> <span class="c1"># pylint: disable=protected-access</span>
+                <span class="k">elif</span> <span class="n">name</span> <span class="ow">in</span> <span class="n">all_names</span><span class="p">:</span>
                     <span class="k">raise</span> <span class="ne">AttributeError</span><span class="p">(</span>
                         <span class="s1">'Trying to set value for "</span><span class="si">%s</span><span class="s1">", a parameter that is'</span>
                         <span class="s1">' fixed in at least one pipeline'</span> <span class="o">%</span><span class="n">name</span>
@@ -897,6 +918,48 @@
     <span class="k">assert</span> <span class="ow">not</span> <span class="n">dm</span><span class="o">.</span><span class="n">pipelines</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="o">.</span><span class="n">profile</span></div>
 
 
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">test_set_rescaled_free_params</span><span class="p">():</span>
+<span class="w">    </span><span class="sd">"""Free params set by `_set_rescaled_free_params` end up in every</span>
+<span class="sd">    pipeline, also when values were changed by other means in between (the</span>
+<span class="sd">    method skips params it already set to the same value)."""</span>
+    <span class="c1"># Two pipelines sharing their params</span>
+    <span class="n">dm</span> <span class="o">=</span> <span class="n">DistributionMaker</span><span class="p">(</span>
+        <span class="p">[</span><span class="s1">'settings/pipeline/example.cfg'</span><span class="p">,</span> <span class="s1">'settings/pipeline/example.cfg'</span><span class="p">]</span>
+    <span class="p">)</span>
+    <span class="n">names</span> <span class="o">=</span> <span class="n">dm</span><span class="o">.</span><span class="n">params</span><span class="o">.</span><span class="n">free</span><span class="o">.</span><span class="n">names</span>
+    <span class="k">assert</span> <span class="nb">len</span><span class="p">(</span><span class="n">names</span><span class="p">)</span> <span class="o">&gt;</span> <span class="mi">1</span>
+    <span class="n">random_state</span> <span class="o">=</span> <span class="n">get_random_state</span><span class="p">(</span><span class="n">random_state</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">check</span><span class="p">(</span><span class="n">rvalues</span><span class="p">):</span>
+        <span class="k">for</span> <span class="n">pipeline</span> <span class="ow">in</span> <span class="n">dm</span><span class="p">:</span>
+            <span class="k">assert</span> <span class="n">np</span><span class="o">.</span><span class="n">allclose</span><span class="p">(</span><span class="n">pipeline</span><span class="o">.</span><span class="n">params</span><span class="o">.</span><span class="n">free</span><span class="o">.</span><span class="n">_rescaled_values</span><span class="p">,</span> <span class="n">rvalues</span><span class="p">,</span> <span class="c1"># pylint: disable=protected-access</span>
+                               <span class="n">rtol</span><span class="o">=</span><span class="mi">0</span><span class="p">,</span> <span class="n">atol</span><span class="o">=</span><span class="mf">1e-12</span><span class="p">)</span>
+        <span class="k">assert</span> <span class="n">np</span><span class="o">.</span><span class="n">allclose</span><span class="p">(</span><span class="n">dm</span><span class="o">.</span><span class="n">params</span><span class="o">.</span><span class="n">free</span><span class="o">.</span><span class="n">_rescaled_values</span><span class="p">,</span> <span class="n">rvalues</span><span class="p">,</span> <span class="n">rtol</span><span class="o">=</span><span class="mi">0</span><span class="p">,</span> <span class="n">atol</span><span class="o">=</span><span class="mf">1e-12</span><span class="p">)</span> <span class="c1"># pylint: disable=protected-access</span>
+
+    <span class="n">rvalues</span> <span class="o">=</span> <span class="n">random_state</span><span class="o">.</span><span class="n">uniform</span><span class="p">(</span><span class="mf">0.1</span><span class="p">,</span> <span class="mf">0.9</span><span class="p">,</span> <span class="nb">len</span><span class="p">(</span><span class="n">names</span><span class="p">))</span>
+    <span class="n">dm</span><span class="o">.</span><span class="n">_set_rescaled_free_params</span><span class="p">(</span><span class="n">rvalues</span><span class="p">)</span> <span class="c1"># pylint: disable=protected-access</span>
+    <span class="n">check</span><span class="p">(</span><span class="n">rvalues</span><span class="p">)</span>
+
+    <span class="c1"># One param changed, as in a minimizer's gradient step</span>
+    <span class="n">step</span> <span class="o">=</span> <span class="n">rvalues</span><span class="o">.</span><span class="n">copy</span><span class="p">()</span>
+    <span class="n">step</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="o">+=</span> <span class="mf">0.01</span>
+    <span class="n">dm</span><span class="o">.</span><span class="n">_set_rescaled_free_params</span><span class="p">(</span><span class="n">step</span><span class="p">)</span> <span class="c1"># pylint: disable=protected-access</span>
+    <span class="n">check</span><span class="p">(</span><span class="n">step</span><span class="p">)</span>
+
+    <span class="c1"># Values changed outside the method, then the same values set again</span>
+    <span class="n">dm</span><span class="o">.</span><span class="n">_set_rescaled_free_params</span><span class="p">(</span><span class="n">rvalues</span><span class="p">)</span> <span class="c1"># pylint: disable=protected-access</span>
+    <span class="n">dm</span><span class="o">.</span><span class="n">reset_free</span><span class="p">()</span>
+    <span class="k">assert</span> <span class="ow">not</span> <span class="n">np</span><span class="o">.</span><span class="n">allclose</span><span class="p">(</span><span class="n">dm</span><span class="o">.</span><span class="n">params</span><span class="o">.</span><span class="n">free</span><span class="o">.</span><span class="n">_rescaled_values</span><span class="p">,</span> <span class="n">rvalues</span><span class="p">)</span> <span class="c1"># pylint: disable=protected-access</span>
+    <span class="n">dm</span><span class="o">.</span><span class="n">_set_rescaled_free_params</span><span class="p">(</span><span class="n">rvalues</span><span class="p">)</span> <span class="c1"># pylint: disable=protected-access</span>
+    <span class="n">check</span><span class="p">(</span><span class="n">rvalues</span><span class="p">)</span>
+
+    <span class="c1"># A param set directly to another value</span>
+    <span class="n">dm</span><span class="o">.</span><span class="n">pipelines</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span><span class="o">.</span><span class="n">params</span><span class="p">[</span><span class="n">names</span><span class="p">[</span><span class="mi">0</span><span class="p">]]</span><span class="o">.</span><span class="n">value</span> <span class="o">=</span> <span class="n">dm</span><span class="o">.</span><span class="n">pipelines</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span><span class="o">.</span><span class="n">params</span><span class="p">[</span><span class="n">names</span><span class="p">[</span><span class="mi">0</span><span class="p">]]</span><span class="o">.</span><span class="n">nominal_value</span>
+    <span class="n">dm</span><span class="o">.</span><span class="n">_set_rescaled_free_params</span><span class="p">(</span><span class="n">rvalues</span><span class="p">)</span> <span class="c1"># pylint: disable=protected-access</span>
+    <span class="n">check</span><span class="p">(</span><span class="n">rvalues</span><span class="p">)</span>
+    <span class="n">logging</span><span class="o">.</span><span class="n">info</span><span class="p">(</span><span class="s1">'&lt;&lt; PASS : test_set_rescaled_free_params &gt;&gt;'</span><span class="p">)</span>
 
 <div class="viewcode-block" id="parse_args">
 <a class="viewcode-back" href="../../../pisa.core.html#pisa.core.distribution_maker.parse_args">[docs]</a>
@@ -1028,7 +1091,7 @@
       
     </aside>
   </div>
-</div><script src="../../../_static/documentation_options.js?v=4b48e1ca"></script>
+</div><script src="../../../_static/documentation_options.js?v=58a7221a"></script>
     <script src="../../../_static/doctools.js?v=fd6eb6e6"></script>
     <script src="../../../_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="../../../_static/scripts/furo.js?v=46bd48cc"></script>
