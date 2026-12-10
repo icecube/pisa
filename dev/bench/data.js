@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796899875413,
+  "lastUpdate": 1796899894611,
   "repoUrl": "https://github.com/icecube/pisa",
   "entries": {
     "Benchmark": [
@@ -1845,6 +1845,51 @@ window.BENCHMARK_DATA = {
             "range": "0.0042459964752197266",
             "unit": "s",
             "extra": "target=cpu, nthreads=1"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32642322+JanWeldert@users.noreply.github.com",
+            "name": "Jan Weldert",
+            "username": "JanWeldert"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "7d721ee7c18f8407f3e87c69a07d86510320fc09",
+          "message": "Merge pull request #981 from jpyanez/faster-free-param-setting\n\nFaster `DistributionMaker._set_rescaled_free_params` for fits with many free parameters; iminuit `strategy` option",
+          "timestamp": "2026-12-10T11:47:55+01:00",
+          "tree_id": "b0c69aa36c9bd7c9dc2afb43b464c2dc13db0a6e",
+          "url": "https://github.com/icecube/pisa/commit/7d721ee7c18f8407f3e87c69a07d86510320fc09"
+        },
+        "date": 1796899892860,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "IceCube_3y_neutrinos_daemon (parallel, nthreads=4)",
+            "value": 1.0110489494946537,
+            "range": "0.21824240684509277",
+            "unit": "s",
+            "extra": "target=parallel, nthreads=4"
+          },
+          {
+            "name": "IceCube_3y_neutrinos (parallel, nthreads=4)",
+            "value": 0.5104871817997524,
+            "range": "0.23971271514892578",
+            "unit": "s",
+            "extra": "target=parallel, nthreads=4"
+          },
+          {
+            "name": "IceCube_3y_muons (parallel, nthreads=4)",
+            "value": 0.000529809873931262,
+            "range": "0.004845380783081055",
+            "unit": "s",
+            "extra": "target=parallel, nthreads=4"
           }
         ]
       }
