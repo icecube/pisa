@@ -260,6 +260,7 @@ def do_setup():
         'resources/events/IceCube_3y_oscillations/*.csv.bz2',
 
         'resources/flux/*.d',
+        'resources/flux/*.pckl.bz2', # MCEq spline tables for flux.mceq_barr(_red)
         'resources/osc/*.hdf5',
         'resources/osc/*.dat',
         'resources/osc/numba_osc_tests_data/*.pkl',
