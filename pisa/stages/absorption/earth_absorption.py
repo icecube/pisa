@@ -17,6 +17,7 @@ from numba import guvectorize
 from pisa import FTYPE, TARGET
 from pisa import ureg
 from pisa.core.stage import Stage
+from pisa.utils.log import logging, set_verbosity
 from pisa.utils.profiler import profile
 from pisa.stages.osc.layers import Layers
 from pisa.utils.resources import find_resource
@@ -259,7 +260,20 @@ def calculate_survivalprob(int_rho, xsection, out):
     # water column, where water has the density of 1 g/cm^3.
     # So the units work out to:
     # int_rho [cm] * 1 [g/cm^3] * xsection [cm^2] * 1 [mol/g] * Na [1/mol] = [ 1 ] (all units cancel)
-    out = np.exp(-int_rho*xsection*Na)
+    out[:] = np.exp(-int_rho*xsection*Na)
+
+
+def test_calculate_survivalprob():
+    """Unit test for `calculate_survivalprob`: the result has to end up in `out`"""
+    int_rho = np.array([0., 1e9, 1.1e10], dtype=FTYPE)
+    xsection = np.array([1e-38, 1e-34, 1e-33], dtype=FTYPE)
+    survival_prob = np.full(int_rho.shape, fill_value=np.nan, dtype=FTYPE)
+
+    calculate_survivalprob(int_rho, xsection, out=survival_prob)
+
+    expected = np.exp([0., -6.022e-2, -6.6242])
+    assert np.allclose(survival_prob, expected, rtol=1e-5), str(survival_prob)
+    logging.info('<< PASS : test_calculate_survivalprob >>')
 
 
 def init_test(**param_kwargs):
@@ -268,3 +282,8 @@ def init_test(**param_kwargs):
         earth_model='osc/PREM_4layer.dat',
         xsec_file='cross_sections/genie_xsec_H2O.root'
     )
+
+
+if __name__ == '__main__':
+    set_verbosity(1)
+    test_calculate_survivalprob()
